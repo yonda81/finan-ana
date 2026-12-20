@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>週足パターン判定</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#1f3a5f"><meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--tx:#1b2330;--mu:#6b7585;--bd:#dde2ea;--hd:#1f3a5f}
+@media(prefers-color-scheme:dark){:root{--bg:#10151d;--card:#1a212c;--tx:#e6eaf0;--mu:#93a0b3;--bd:#2c3644;--hd:#16263d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 "Yu Gothic UI","Hiragino Sans",sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--hd);color:#fff;padding:calc(8px + env(safe-area-inset-top)) 14px 8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;flex:1;white-space:nowrap}
+select,button{font:inherit;padding:7px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
+main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);gap:12px;padding:12px;max-width:1500px;margin:auto}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.card h2{font-size:13px;color:var(--mu);margin:0 0 6px;font-weight:600}
+#chart{height:min(56vh,520px);min-height:300px}
+.big{font-size:26px;font-weight:700}.up{color:#d62728}.dn{color:#1b8a5a}.mu{color:var(--mu);font-size:13px}
+.tag{display:inline-block;padding:2px 10px;border-radius:99px;color:#fff;font-weight:700}
+ul{margin:4px 0;padding-left:18px}p{margin:4px 0}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:5px 6px;border-bottom:1px solid var(--bd);text-align:right}
+th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}tr.base{background:rgba(80,120,200,.12)}tr.few{color:var(--mu)}
+.wrap{overflow-x:auto}.leg span{margin-right:10px;font-size:12px}
+</style></head><body>
+<header><h1>週足パターン判定</h1><select id="mk"></select><button id="btb">バックテスト</button></header>
+<main><section>
+ <div class="card"><div id="chart"></div>
+  <div class="leg mu"><span style="color:#1f77b4">━5週</span><span style="color:#ff7f0e">━13週</span><span style="color:#2ca02c">━26週</span><span>┈BB±2σ　／　ローソクをタップすると、その週の判定と実績が右（下）に出ます</span></div></div>
+ <div class="card" id="sel"><h2>選んだ週の判定（当時のデータのみ）</h2><div id="selb" class="mu">チャートの週をタップしてください。</div></div>
+</section><section>
+ <div class="card"><h2 id="nm"></h2><div class="big" id="px"></div><div id="chg"></div><div class="mu" id="upd"></div></div>
+ <div class="card"><h2>最新の総合評価</h2><div id="ov"></div></div>
+ <div class="card"><h2>季節性・形状・ローソク足</h2><div id="det"></div></div>
+ <div class="card" id="btc" hidden><h2>バックテスト（各週の判定 → その後の騰落）</h2><div class="wrap"><table id="bt"></table></div><p class="mu" id="btn"></p></div>
+</section></main>
+<p class="mu" style="padding:0 14px 16px">※学習・実験用です。売買の推奨ではありません。判定は過去データへの当てはめで、将来を保証しません。</p>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const f=(n,d=2)=>n==null?'-':n.toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sg=n=>n==null?'-':(n>=0?'+':'')+n.toFixed(2)+'%';
+const tag=(o,c,s)=>`<span class="tag" style="background:${c}">${o}</span> スコア ${s>=0?'+':''}${s.toFixed(1)}`;
+const list=a=>'<ul>'+a.map(x=>'<li>'+x+'</li>').join('')+'</ul>';
+let D,chart,cs,lines=[];
+const dark=matchMedia('(prefers-color-scheme:dark)').matches;
+function mkChart(){
+ if(chart)chart.remove();
+ chart=LightweightCharts.createChart($('chart'),{autoSize:true,layout:{background:{color:'transparent'},textColor:dark?'#c8d0dc':'#333'},
+  grid:{vertLines:{color:dark?'#2a3340':'#eee'},horzLines:{color:dark?'#2a3340':'#eee'}},rightPriceScale:{borderVisible:false},timeScale:{borderVisible:false}});
+ cs=chart.addCandlestickSeries({upColor:'#ffffff',borderUpColor:'#d62728',wickUpColor:'#d62728',downColor:'#333',borderDownColor:'#333',wickDownColor:'#333'});
+ const ln=(k,c,w,st)=>{const s=chart.addLineSeries({color:c,lineWidth:w,lineStyle:st||0,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+  s.setData(D.candles.filter(x=>x[k]!=null).map(x=>({time:x.d,value:x[k]})));return s};
+ cs.setData(D.candles.map(x=>({time:x.d,open:x.o,high:x.h,low:x.l,close:x.c})));
+ ln('m5','#1f77b4',1);ln('m13','#ff7f0e',1);ln('m26','#2ca02c',2);ln('bu','#999',1,2);ln('bl','#999',1,2);
+ chart.timeScale().fitContent();
+ const pick=p=>{if(p&&p.time)show(typeof p.time==='string'?p.time:null)};
+ chart.subscribeClick(pick);chart.subscribeCrosshairMove(p=>{if(p&&p.time&&matchMedia('(hover:hover)').matches)pick(p)});
+}
+function show(date){
+ const i=D.candles.findIndex(c=>c.d===date),w=D.weeks[i];if(i<0)return;
+ if(!w){$('selb').innerHTML=`${date}：判定に必要な過去データが不足しています。`;return}
+ const cd=w.candles.filter(c=>c[2]!=='対象外').map(c=>c[0]);
+ cs.setMarkers([{time:date,position:'aboveBar',color:'#7b3294',shape:'arrowDown',text:''}]);
+ $('selb').className='';
+ $('selb').innerHTML=`<p><b>${date}</b>（終値 ${f(w.close)} ${D.unit}）　${tag(w.overall,w.color,w.score)}</p>
+ <p class="mu">内訳：${w.items.map(x=>x[0]+(x[1]>=0?'+':'')+x[1]).join(' / ')}</p>
+ <p>${esc(w.trend)}<br>${esc(w.rsi)}<br>${esc(w.bb)}</p>
+ <p>ローソク足：${cd.length?esc(cd.join('、')):'該当なし'}<br>形状：${esc(w.charts.map(c=>c[0]).join('、'))}</p>
+ <p>季節性：${w.season?esc(w.season.signal+'／'+w.season.pattern):'（カレンダー対象外）'}<br><span class="mu">${esc(w.stats)}</span></p>
+ <p><b>その後の実績</b> <span class="mu">※答え合わせ用。当時の判定には未使用</span></p>
+ ${list(D.horizons.map((h,k)=>`${h}週後：`+(w.fwd[k]==null?'まだ実績なし':`<b class="${w.fwd[k]>=0?'up':'dn'}">${sg(w.fwd[k])}</b>`)))}`;
+}
+function render(){
+ const L=D.latest;$('nm').textContent=D.name;$('px').textContent=f(L.close)+' '+D.unit;
+ $('chg').innerHTML=`<span class="${D.change>=0?'up':'dn'}">${D.change>=0?'+':''}${f(D.change)}（${sg(D.change_pct)}）</span> 前週比　<span class="mu">基準週 ${D.last_week}</span>`;
+ $('upd').textContent='データ更新：'+D.updated+(D.note?'　※'+D.note:'');
+ $('ov').innerHTML=`<p>${tag(L.overall,L.color,L.score)}</p><p>${esc(L.trend)}</p>`+list(L.items.map(x=>`${esc(x[0])} <b>${x[1]>=0?'+':''}${x[1]}</b> <span class="mu">${esc(x[2])}</span>`));
+ const cd=L.candles.map(c=>`<b>${esc(c[0])}</b>（${esc(c[2])}）<br><span class="mu">${esc(c[1])}</span>`);
+ $('det').innerHTML=`<p><b>${L.month}月</b> ${L.season?`【${esc(L.season.signal)}】${esc(L.season.pattern)}<br><span class="mu">${esc(L.season.note)}</span>`:'<span class="mu">月別カレンダーは日経平均のみ</span>'}<br><span class="mu">${esc(L.stats)}</span></p>
+ <p><b>チャート形状</b></p>${list(L.charts.map(c=>`${esc(c[0])}<br><span class="mu">${esc(c[1])}</span>`))}<p><b>ローソク足</b></p>${cd.length?list(cd):'<p class="mu">該当なし</p>'}`;
+ $('selb').className='mu';$('selb').textContent='チャートの週をタップしてください。';
+ const B=D.backtest;$('bt').innerHTML='<tr><th>区分</th><th>条件</th><th>週数</th>'+D.horizons.map(h=>`<th>${h}週 平均</th><th>上昇率</th>`).join('')+'</tr>'+
+  B.rows.map(r=>`<tr class="${r[0]==='基準'?'base':r[2]<10?'few':''}"><td>${r[0]}</td><td>${esc(r[1])}</td><td>${r[2]}</td>`+r.slice(3).map(x=>x?`<td>${sg(x[0])}</td><td>${x[1]}%</td>`:'<td>-</td><td>-</td>').join('')+'</tr>').join('');
+ $('btn').innerHTML=`${B.first}〜${B.last}の${B.n}週。必ず「全週（比較用）」と比べてください。連続する週は値動きが重なるため、週数ほど独立ではありません。灰色は10週未満。<br>スコアと先の値動きの相関：`+(Object.entries(B.corr).map(([h,c])=>h+'週後 '+(c>=0?'+':'')+c).join('／')||'-');
+ mkChart();
+}
+async function load(k){D=await (await fetch('data/'+k+'.json',{cache:'no-cache'})).json();localStorage.setItem('mk',k);render()}
+(async()=>{
+ const idx=await (await fetch('data/index.json',{cache:'no-cache'})).json();
+ $('mk').innerHTML=Object.entries(idx).map(([k,n])=>`<option value="${k}">${n}</option>`).join('');
+ const s=localStorage.getItem('mk');if(s&&idx[s])$('mk').value=s;
+ $('mk').onchange=e=>load(e.target.value);
+ $('btb').onclick=()=>{const c=$('btc');c.hidden=!c.hidden;if(!c.hidden)c.scrollIntoView({behavior:'smooth'})};
+ load($('mk').value);
+})().catch(e=>{document.body.insertAdjacentHTML('afterbegin','<p style="padding:14px;color:#c62828">データを読み込めませんでした：'+e.message+'<br>（ファイルを直接開かず、公開URL経由で開いてください）</p>')});
+</script></body></html>
